@@ -139,6 +139,7 @@ pub mod prediction_market {
         }
 
         market.total_pool = net_amount;
+        market.recompute_leaders();
 
         // Initialize creator's position
         let position = &mut ctx.accounts.position;
@@ -238,6 +239,7 @@ pub mod prediction_market {
             .total_volume
             .checked_add(amount)
             .ok_or(ErrorCode::MathOverflow)?;
+        market.recompute_leaders();
 
         // Update position
         if !position.bets[side_index as usize].has_bet {
@@ -399,29 +401,20 @@ fn try_resolve_market(market: &mut Market) -> Result<()> {
         return Ok(());
     }
 
-    // Find maximum amount
-    let mut max_amount = 0u64;
-    for i in 0..market.num_sides {
-        if market.sides[i as usize].total_amount > max_amount {
-            max_amount = market.sides[i as usize].total_amount;
-        }
-    }
 
-    // Find all sides that tied for the win
-    let mut num_winners = 0u8;
+    // Resolution reads the same exact-equality flags a client labels from: no
+    // rounding and no tolerance, so the rendered label cannot disagree with payout.
+    market.recompute_leaders();
     let mut first_winner_index = 0u8;
-    
-    for i in 0..market.num_sides {
-        if market.sides[i as usize].total_amount == max_amount {
-            market.winning_sides[i as usize] = true;
-            num_winners += 1;
-            if num_winners == 1 {
-                first_winner_index = i;
-            }
+    for i in 0..market.num_sides as usize {
+        if market.leading_sides[i] {
+            first_winner_index = i as u8;
+            break;
         }
     }
 
-    market.num_winners = num_winners;
+    market.winning_sides = market.leading_sides;
+    market.num_winners = market.num_leaders;
     market.winning_side_index = first_winner_index; // For backwards compatibility
     market.resolved = true;
 
@@ -570,6 +563,35 @@ pub struct Market {
     pub bump: u8,
     pub winning_sides: [bool; MAX_SIDES], // New: array marking which sides won (for ties)
     pub num_winners: u8, // New: how many sides tied for the win
+    pub leading_sides: [bool; MAX_SIDES], // Exact-equality leader flags: the authority for any Leading/Tie label
+    pub num_leaders: u8, // How many sides share the exact maximum total_amount
+}
+
+impl Market {
+    /// Recompute the exact-equality leader flags.
+
+    /// This is the only authority for a Leading or Tie label: a client must read
+    /// these flags instead of comparing percentages rounded for display, because
+    /// resolution decides a tie by exact u64 equality and a rounded label could
+    /// otherwise call a market tied while exactly one side is paid.
+    pub fn recompute_leaders(&mut self) {
+        let mut max_amount = 0u64;
+        for i in 0..self.num_sides as usize {
+            if self.sides[i].total_amount > max_amount {
+                max_amount = self.sides[i].total_amount;
+            }
+        }
+
+        let mut num_leaders = 0u8;
+        self.leading_sides = [false; MAX_SIDES];
+        for i in 0..self.num_sides as usize {
+            if self.sides[i].total_amount == max_amount {
+                self.leading_sides[i] = true;
+                num_leaders += 1;
+            }
+        }
+        self.num_leaders = num_leaders;
+    }
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
