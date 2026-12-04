@@ -16,6 +16,10 @@ pub const MAX_SIDE_NAME_LEN: usize = 50;
 pub const MAX_QUESTION_LEN: usize = 200;
 pub const MAX_DESCRIPTION_LEN: usize = 500;
 
+/// Sentinel stored in the legacy `winning_side_index` field when more than one
+/// side tied for the win. Never a valid side index, since `num_sides` is bounded by `MAX_SIDES`.
+pub const MULTI_WINNER_SENTINEL: u8 = u8::MAX;
+
 #[program]
 pub mod prediction_market {
     use super::*;
@@ -422,7 +426,14 @@ fn try_resolve_market(market: &mut Market) -> Result<()> {
     }
 
     market.num_winners = num_winners;
-    market.winning_side_index = first_winner_index; // For backwards compatibility
+    // The legacy single-winner field must never name one side of a tie. When more
+    // than one side wins it is set to MULTI_WINNER_SENTINEL, which no consumer can
+    // mistake for a valid index because num_sides is bounded by MAX_SIDES.
+    market.winning_side_index = if num_winners == 1 {
+        first_winner_index
+    } else {
+        MULTI_WINNER_SENTINEL
+    };
     market.resolved = true;
 
     Ok(())
