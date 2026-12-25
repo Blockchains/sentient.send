@@ -118,6 +118,7 @@ pub mod prediction_market {
         market.bump = ctx.bumps.market;
         market.winning_sides = [false; MAX_SIDES];
         market.num_winners = 0;
+        market.winnings_paid = 0;
 
         // Split net amount equally across sides
         let amount_per_side = net_amount
@@ -304,6 +305,16 @@ pub mod prediction_market {
 
         let payout = payout as u64;
         require!(payout > 0, ErrorCode::NoWinnings);
+        // Record the payout, and bound cumulative payouts by the pool it came from.
+        let cumulative_paid = market
+            .winnings_paid
+            .checked_add(payout)
+            .ok_or(ErrorCode::MathOverflow)?;
+        require!(
+            market.total_pool >= cumulative_paid,
+            ErrorCode::PoolOverdraw
+        );
+        market.winnings_paid = cumulative_paid;
 
         // Transfer SOL from market to user
         let market_lamports = ctx.accounts.market.to_account_info();
@@ -570,6 +581,7 @@ pub struct Market {
     pub bump: u8,
     pub winning_sides: [bool; MAX_SIDES], // New: array marking which sides won (for ties)
     pub num_winners: u8, // New: how many sides tied for the win
+    pub winnings_paid: u64, // New: cumulative winnings paid, so the terminal residue is computable
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
@@ -650,4 +662,6 @@ pub enum ErrorCode {
     NoFeesToClaim,
     #[msg("Invalid protocol authority")]
     InvalidProtocolAuthority,
+    #[msg("Cumulative winnings paid exceed the market pool")]
+    PoolOverdraw,
 }
