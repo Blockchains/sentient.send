@@ -240,11 +240,17 @@ pub mod prediction_market {
             .ok_or(ErrorCode::MathOverflow)?;
 
         // Update position
-        if !position.bets[side_index as usize].has_bet {
+        let is_new_side = !position.bets[side_index as usize].has_bet;
+        let is_new_bettor = !position.bets.iter().any(|bet| bet.has_bet);
+
+        if is_new_side {
             market.sides[side_index as usize].num_bettors = market.sides[side_index as usize]
                 .num_bettors
                 .checked_add(1)
                 .unwrap();
+        }
+
+        if is_new_bettor {
             market.num_bettors = market.num_bettors.checked_add(1).unwrap();
         }
 
